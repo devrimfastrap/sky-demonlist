@@ -90,6 +90,7 @@ async function load() {
   const known = new Set(state.order.map(d => d.id));
   const added = known.size ? data.demons.filter(d => !known.has(String(d.id)) && !state.removed.includes(String(d.id))) : [];
   state.mainSize = data.mainSize; state.extSize = data.extSize;
+  rankFor = null; // refresh the ranking too
   merge(data.demons);
   $('status').textContent = `${data.demons.length} demons, ${source}.` +
     (added.length ? ' New: ' + added.map(d => `${d.name} (#${d.position})`).join(', ') : '');
@@ -129,14 +130,70 @@ $('attform').onsubmit = () => {
 };
 $('cancel').onclick = () => $('dlg').close();
 
+// ---- Where TheSky would be on the Pointercrate players ranking ----
+const rankBox = document.createElement('div');
+$('stats').after(rankBox);
+let rankFor = null, rankTimer;
+
+async function rankingFrom(index, limit) {
+  // The ranking is sorted by score, and "after" skips that many players
+  return getJson(`${API}/v1/players/ranking/?limit=${limit}&after=${index - 1}`);
+}
+
+async function findRank(points) {
+  // Binary search for the first player who does not have more points than you
+  let low = 1, high = 1000000;
+  while (low < high) {
+    const mid = Math.floor((low + high) / 2);
+    const [player] = await rankingFrom(mid, 1);
+    if (player && player.score > points + 0.005) low = mid + 1;
+    else high = mid;
+  }
+  const start = Math.max(1, low - 5);
+  const near = (await rankingFrom(start, 100)).filter(p => p.name.toLowerCase() !== 'thesky');
+  return {
+    rank: low,
+    ahead: near.filter(p => p.score > points + 0.005).pop(),
+    behind: near.find(p => p.score < points - 0.005)
+  };
+}
+
+function updateRank(points) {
+  const key = points.toFixed(2);
+  if (key === rankFor) return;
+  rankFor = key;
+  clearTimeout(rankTimer);
+  if (points <= 0) { rankBox.textContent = 'Unranked: beat a level to get a rank'; return; }
+  rankBox.textContent = 'Finding your rank…';
+  rankTimer = setTimeout(async () => {
+    try {
+      const { rank, ahead, behind } = await findRank(points);
+      if (key !== rankFor) return; // points changed while we were searching
+      const lines = [`Rank #${rank} with ${key} official points`];
+      if (ahead) lines.push(`▲ Next: #${ahead.rank} ${ahead.name}, ${ahead.score.toFixed(2)} pts (you need ${(ahead.score - points).toFixed(2)} more)`);
+      else lines.push('▲ Nobody is ahead of you');
+      if (behind) lines.push(`▼ Behind: #${behind.rank + 1} ${behind.name}, ${behind.score.toFixed(2)} pts (you lead by ${(points - behind.score).toFixed(2)})`);
+      rankBox.textContent = lines.join('\n');
+      rankBox.style.whiteSpace = 'pre-line';
+    } catch {
+      if (key !== rankFor) return;
+      rankFor = null; // try again next time
+      rankBox.textContent = 'Could not load the players ranking from Pointercrate';
+    }
+  }, 600);
+}
+
 function render() {
-  let total = 0, count = 0, attempts = 0;
+  let total = 0, official = 0, count = 0, attempts = 0;
   state.order.forEach((d, i) => {
     if (state.beaten[d.id] === undefined) return;
     total += score(i + 1, 100, d.requirement);
     attempts += state.beaten[d.id];
+    // Ranking uses real Pointercrate placements, not your own
+    if (d.apiPos) official += score(d.apiPos, 100, d.requirement);
     count++;
   });
+  updateRank(official);
   $('points').textContent = total.toFixed(2) + ' points';
   $('stats').textContent = `${count} level${count === 1 ? '' : 's'} beaten · ${attempts.toLocaleString('en-US')} total attempts`;
 
