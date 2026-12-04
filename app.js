@@ -3,7 +3,7 @@ const KEY = 'thesky-demonlist-v1';
 const $ = id => document.getElementById(id);
 
 // order = your placements; beaten = {id: attempts}
-let state = { order: [], beaten: {}, removed: [], edited: false, mainSize: 75, extSize: 150 };
+let state = { order: [], beaten: {}, progress: {}, removed: [], edited: false, mainSize: 75, extSize: 150 };
 try { Object.assign(state, JSON.parse(localStorage.getItem(KEY)) || {}); } catch {}
 
 function save() {
@@ -183,47 +183,51 @@ function updateRank(points) {
   }, 600);
 }
 
-// ---- Share your progress on a level ----
-let sharing = null;
-function shareMessage() {
-  const d = sharing, pos = state.order.indexOf(d) + 1;
-  const pct = Math.round(Number($('sharepct').value));
-  const att = Number($('shareatt').value);
-  if (!(pct >= 1 && pct <= 100)) return 'Type a percentage from 1 to 100.';
-  let msg = `TheSky: ${pct}% on ${d.name} (#${pos})` +
-    (att > 0 ? ` in ${att.toLocaleString('en-US')} attempt${att === 1 ? '' : 's'}` : '');
-  if (pct < d.requirement) return msg + `\n❌ Not list worthy yet: needs ${d.requirement}%`;
-  // Pointercrate only gives points for partial progress on the main list
-  const gives = pct === 100 || pos <= state.mainSize;
-  const pts = gives ? score(pos, pct, d.requirement) : 0;
-  return msg + (pct === 100 ? '\n🏆 Beaten!' : '\n✅ List worthy!') +
-    (gives ? `\n+${pts.toFixed(2)} list points` : '\nNo points: only 100% counts this far down the list');
+// ---- Your progress on levels you have not beaten yet ----
+// Pointercrate only gives points for partial progress on the main list
+function progressPoints(pos, pct, req) {
+  return pos <= state.mainSize && pct >= req && pct < 100 ? score(pos, pct, req) : 0;
 }
-function updateShare() { $('sharetext').textContent = shareMessage(); }
-function openShare(d) {
-  sharing = d;
-  $('sharetitle').textContent = d.name;
-  $('sharepct').value = state.beaten[d.id] !== undefined ? 100 : '';
-  $('shareatt').value = state.beaten[d.id] ?? '';
-  updateShare();
-  $('share').showModal();
+let logging = null;
+function progText(d) {
+  const pos = state.order.indexOf(d) + 1;
+  const pct = Math.round(Number($('progpct').value));
+  if (!(pct >= 1 && pct <= 99)) return 'Type a percentage from 1 to 99. For 100% use "Mark beaten".';
+  if (pct < d.requirement) return `Not list worthy yet: you need ${d.requirement}%.`;
+  const pts = progressPoints(pos, pct, d.requirement);
+  return pts ? `✅ List worthy! You get ${pts.toFixed(2)} points.`
+              : '✅ List worthy, but no points: only 100% counts this far down the list.';
 }
-$('sharepct').oninput = $('shareatt').oninput = updateShare;
-$('shareclose').onclick = () => $('share').close();
-$('sharecopy').onclick = async () => {
-  try { await navigator.clipboard.writeText($('sharetext').textContent); $('sharecopy').textContent = 'Copied!'; }
-  catch { $('sharecopy').textContent = 'Select the text and copy it'; }
-  setTimeout(() => $('sharecopy').textContent = 'Copy', 1500);
-};
-$('sharego').onclick = async () => {
-  const text = $('sharetext').textContent;
-  if (navigator.share) { try { await navigator.share({ text }); } catch {} }
-  else $('sharecopy').click(); // no share menu on this device: copy instead
+function openProgress(d) {
+  logging = d;
+  const p = state.progress[d.id];
+  $('progtitle').textContent = `${d.name} (needs ${d.requirement}%)`;
+  $('progpct').value = p ? p.pct : '';
+  $('progatt').value = p ? p.att : '';
+  $('progdel').hidden = !p;
+  $('progtext').textContent = progText(d);
+  $('prog').showModal();
+}
+$('progpct').oninput = () => $('progtext').textContent = progText(logging);
+$('progclose').onclick = () => $('prog').close();
+$('progdel').onclick = () => { delete state.progress[logging.id]; save(); render(); $('prog').close(); };
+$('progsave').onclick = () => {
+  const pct = Math.round(Number($('progpct').value)), att = Math.round(Number($('progatt').value));
+  if (!(pct >= 1 && pct <= 99) || !(att >= 1)) { $('progtext').textContent = 'Type a percentage (1-99) and your attempts.'; return; }
+  state.progress[logging.id] = { pct, att };
+  save(); render(); $('prog').close();
 };
 
 function render() {
-  let total = 0, official = 0, count = 0, attempts = 0;
+  let total = 0, official = 0, count = 0, attempts = 0, fromProgress = 0, inProgress = 0;
   state.order.forEach((d, i) => {
+    const p = state.progress[d.id];
+    if (state.beaten[d.id] === undefined && p) {
+      inProgress++;
+      const pts = progressPoints(i + 1, p.pct, d.requirement);
+      total += pts; fromProgress += pts;
+      if (d.apiPos) official += progressPoints(d.apiPos, p.pct, d.requirement);
+    }
     if (state.beaten[d.id] === undefined) return;
     total += score(i + 1, 100, d.requirement);
     attempts += state.beaten[d.id];
@@ -233,7 +237,8 @@ function render() {
   });
   updateRank(official);
   $('points').textContent = total.toFixed(2) + ' points';
-  $('stats').textContent = `${count} level${count === 1 ? '' : 's'} beaten · ${attempts.toLocaleString('en-US')} total attempts`;
+  const extra = fromProgress ? ` · ${fromProgress.toFixed(2)} pts from progress` : '';
+  $('stats').textContent = `${count} level${count === 1 ? '' : 's'} beaten · ${attempts.toLocaleString('en-US')} total attempts` + (inProgress ? ` · ${inProgress} in progress` : '') + extra;
 
   const q = $('search').value.trim().toLowerCase();
   const filter = $('filter').value;
@@ -271,6 +276,15 @@ function render() {
     else pts = 'Legacy: no points';
     info.append(el('div', 'sub', pts));
     if (done) info.append(el('div', 'sub', `✅ Beaten in ${state.beaten[d.id].toLocaleString('en-US')} attempts`));
+    const prog = state.progress[d.id];
+    if (!done && prog) {
+      const pp = progressPoints(pos, prog.pct, d.requirement);
+      const line = el('div', 'sub progress',
+        `📈 Best: ${prog.pct}% in ${prog.att.toLocaleString('en-US')} attempt${prog.att === 1 ? '' : 's'} · ` +
+        (prog.pct < d.requirement ? `not list worthy yet (needs ${d.requirement}%)`
+          : pp ? `list worthy: +${pp.toFixed(2)} pts` : 'list worthy, no points at this spot'));
+      info.append(line);
+    }
     card.append(info);
 
     const act = el('div', 'actions');
@@ -289,11 +303,11 @@ function render() {
       a.href = d.video; a.target = '_blank'; a.rel = 'noopener';
       act.append(a);
     }
-    act.append(button('Share', () => openShare(d)));
+    if (!done) act.append(button(state.progress[d.id] ? 'Edit progress' : 'Log progress', () => openProgress(d)));
     act.append(button('Remove', () => {
       if (!confirm(`Remove ${d.name} from your list?`)) return;
       state.order.splice(i, 1);
-      delete state.beaten[d.id];
+      delete state.beaten[d.id]; delete state.progress[d.id];
       state.removed.push(d.id);
       state.edited = true;
       save(); render();
