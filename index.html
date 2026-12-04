@@ -54,6 +54,18 @@
   <div id="list"></div>
 </main>
 
+<dialog id="share">
+  <strong id="sharetitle"></strong>
+  <input id="sharepct" type="number" min="1" max="100" step="1" placeholder="Your percentage">
+  <input id="shareatt" type="number" min="1" step="1" placeholder="Attempts">
+  <pre id="sharetext"></pre>
+  <div class="row">
+    <button type="button" id="sharego">Share</button>
+    <button type="button" id="sharecopy">Copy</button>
+    <button type="button" id="shareclose">Close</button>
+  </div>
+</dialog>
+
 <dialog id="dlg">
   <form method="dialog" id="attform">
     <strong id="dlgtitle"></strong>

@@ -183,6 +183,44 @@ function updateRank(points) {
   }, 600);
 }
 
+// ---- Share your progress on a level ----
+let sharing = null;
+function shareMessage() {
+  const d = sharing, pos = state.order.indexOf(d) + 1;
+  const pct = Math.round(Number($('sharepct').value));
+  const att = Number($('shareatt').value);
+  if (!(pct >= 1 && pct <= 100)) return 'Type a percentage from 1 to 100.';
+  let msg = `TheSky: ${pct}% on ${d.name} (#${pos})` +
+    (att > 0 ? ` in ${att.toLocaleString('en-US')} attempt${att === 1 ? '' : 's'}` : '');
+  if (pct < d.requirement) return msg + `\n❌ Not list worthy yet: needs ${d.requirement}%`;
+  // Pointercrate only gives points for partial progress on the main list
+  const gives = pct === 100 || pos <= state.mainSize;
+  const pts = gives ? score(pos, pct, d.requirement) : 0;
+  return msg + (pct === 100 ? '\n🏆 Beaten!' : '\n✅ List worthy!') +
+    (gives ? `\n+${pts.toFixed(2)} list points` : '\nNo points: only 100% counts this far down the list');
+}
+function updateShare() { $('sharetext').textContent = shareMessage(); }
+function openShare(d) {
+  sharing = d;
+  $('sharetitle').textContent = d.name;
+  $('sharepct').value = state.beaten[d.id] !== undefined ? 100 : '';
+  $('shareatt').value = state.beaten[d.id] ?? '';
+  updateShare();
+  $('share').showModal();
+}
+$('sharepct').oninput = $('shareatt').oninput = updateShare;
+$('shareclose').onclick = () => $('share').close();
+$('sharecopy').onclick = async () => {
+  try { await navigator.clipboard.writeText($('sharetext').textContent); $('sharecopy').textContent = 'Copied!'; }
+  catch { $('sharecopy').textContent = 'Select the text and copy it'; }
+  setTimeout(() => $('sharecopy').textContent = 'Copy', 1500);
+};
+$('sharego').onclick = async () => {
+  const text = $('sharetext').textContent;
+  if (navigator.share) { try { await navigator.share({ text }); } catch {} }
+  else $('sharecopy').click(); // no share menu on this device: copy instead
+};
+
 function render() {
   let total = 0, official = 0, count = 0, attempts = 0;
   state.order.forEach((d, i) => {
@@ -251,6 +289,7 @@ function render() {
       a.href = d.video; a.target = '_blank'; a.rel = 'noopener';
       act.append(a);
     }
+    act.append(button('Share', () => openShare(d)));
     act.append(button('Remove', () => {
       if (!confirm(`Remove ${d.name} from your list?`)) return;
       state.order.splice(i, 1);
